@@ -1039,6 +1039,18 @@ function upload2local($attach, &$result) {
     $tmpFile = $attach['tmp_name'];
     $fileSize = $attach['size'];
 
+    $uploadCheckResult = Media::checkUpload($attach);
+    if ($uploadCheckResult !== true) {
+        $result = [
+            'success'   => 0,
+            'message'   => $uploadCheckResult,
+            'url'       => '',
+            'file_info' => [],
+        ];
+        return;
+    }
+
+    $fileName = Media::normalizeUploadName($fileName, Media::getDetectedExtension($attach));
     $fileName = Database::getInstance()->escape_string($fileName);
 
     $ret = upload($fileName, $tmpFile, $fileSize);
