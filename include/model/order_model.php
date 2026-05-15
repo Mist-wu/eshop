@@ -837,6 +837,8 @@ sql;
             'pay_status' => 1,
             'pay_time' => $payTime,
             'payment' => !empty($paymentData['payment']) ? (string)$paymentData['payment'] : (string)($order['payment'] ?? '在线支付'),
+            'pay_name' => !empty($paymentData['pay_name']) ? (string)$paymentData['pay_name'] : (!empty($paymentData['payment']) ? (string)$paymentData['payment'] : (string)($order['pay_name'] ?? ($order['payment'] ?? '在线支付'))),
+            'pay_plugin' => !empty($paymentData['pay_plugin']) ? (string)$paymentData['pay_plugin'] : (string)($order['pay_plugin'] ?? ''),
             'trade_no' => $paymentData['trade_no'] ?? ($order['trade_no'] ?? null),
             'api_trade_no' => $paymentData['api_trade_no'] ?? ($order['api_trade_no'] ?? null),
             'up_no' => $paymentData['up_no'] ?? ($paymentData['api_trade_no'] ?? ($paymentData['trade_no'] ?? ($order['up_no'] ?? null))),
@@ -858,7 +860,7 @@ sql;
                 'delete_time' => null,
                 'update_time' => $timestamp,
             ];
-            foreach (['pay_time', 'payment', 'trade_no', 'api_trade_no', 'up_no'] as $field) {
+            foreach (['pay_time', 'payment', 'pay_name', 'pay_plugin', 'trade_no', 'api_trade_no', 'up_no'] as $field) {
                 if (isset($orderUpdate[$field]) && $orderUpdate[$field] !== null && $orderUpdate[$field] !== '') {
                     $patch[$field] = $orderUpdate[$field];
                 }

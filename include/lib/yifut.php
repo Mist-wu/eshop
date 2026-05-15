@@ -93,7 +93,7 @@ function yifutSubmitPayment($payType, $orderInfo, $orderList, $callbackPlugin) {
     $orderModel = new Order_Model();
     $tradeSnapshot = yifutBuildPaymentSnapshotFromRemoteOrder($response, $payType, $orderInfo['payment'] ?? '');
     $persist = [];
-    foreach (['trade_no', 'api_trade_no', 'up_no'] as $field) {
+    foreach (['trade_no', 'api_trade_no', 'up_no', 'payment', 'pay_name', 'pay_plugin'] as $field) {
         if (!empty($tradeSnapshot[$field])) {
             $persist[$field] = $tradeSnapshot[$field];
         }
@@ -143,8 +143,7 @@ function yifutCheckSign($notifyType, $expectedType) {
     }
 
     if (!empty($params['type']) && $params['type'] !== $expectedType) {
-        Log::warning('易付通回调支付类型不匹配：' . $params['type']);
-        return false;
+        Log::warning('易付通回调支付类型与入口不一致，以上游签名结果为准：expected=' . $expectedType . ' actual=' . $params['type']);
     }
 
     if (!yifutVerifyPayloadSignature($params)) {
@@ -301,11 +300,13 @@ function yifutBuildOrderLookupPayload($criteria) {
 
 function yifutBuildPaymentSnapshotFromRemoteOrder($data, $payType = '', $fallbackPayment = '') {
     $data = is_array($data) ? $data : [];
-    $payType = trim((string)($payType !== '' ? $payType : ($data['type'] ?? '')));
-    $payment = trim((string)$fallbackPayment);
+    $remotePayType = yifutNormalizePaymentType($data['type'] ?? '');
+    $payType = $remotePayType !== '' ? $remotePayType : yifutNormalizePaymentType($payType);
+    $payment = $payType !== '' ? yifutPaymentLabel($payType) : trim((string)$fallbackPayment);
     if ($payment === '') {
         $payment = yifutPaymentLabel($payType);
     }
+    $payPlugin = yifutPaymentPlugin($payType);
 
     $paidAt = yifutParsePaidTimestamp($data);
     $tradeNo = trim((string)($data['trade_no'] ?? ''));
@@ -318,13 +319,31 @@ function yifutBuildPaymentSnapshotFromRemoteOrder($data, $payType = '', $fallbac
         'api_trade_no' => $apiTradeNo,
         'up_no' => $upNo,
         'payment' => $payment,
+        'pay_name' => $payment,
+        'pay_plugin' => $payPlugin,
         'pay_time' => $paidAt,
         'type' => $payType,
     ];
 }
 
-function yifutPaymentLabel($payType) {
+function yifutNormalizePaymentType($payType) {
     $payType = strtolower(trim((string)$payType));
+    if (in_array($payType, ['alipay', 'wxpay'], true)) {
+        return $payType;
+    }
+    return '';
+}
+
+function yifutPaymentPlugin($payType) {
+    $payType = yifutNormalizePaymentType($payType);
+    if ($payType === '') {
+        return '';
+    }
+    return 'yifut_' . $payType;
+}
+
+function yifutPaymentLabel($payType) {
+    $payType = yifutNormalizePaymentType($payType);
     if ($payType === 'wxpay') {
         return '微信支付';
     }
