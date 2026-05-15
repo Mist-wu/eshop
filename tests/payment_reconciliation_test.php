@@ -523,8 +523,10 @@ $testsRun = testCase('yifut helper functions normalize device lookup payload and
         'api_trade_no' => 'ALI-1',
         'endtime' => '2026-04-15 09:23:19',
         'type' => 'alipay',
-    ]);
-    testAssertSame('支付宝', $snapshot['payment'], 'Alipay type should map to localized payment label');
+    ], 'wxpay', '微信支付');
+    testAssertSame('支付宝', $snapshot['payment'], 'Remote Alipay type should override stale local/request payment label');
+    testAssertSame('支付宝', $snapshot['pay_name'], 'Alipay type should also update pay_name');
+    testAssertSame('yifut_alipay', $snapshot['pay_plugin'], 'Alipay type should map back to the local plugin');
     testAssertSame('ALI-1', $snapshot['up_no'], 'Channel trade number should be preferred as up_no');
     testAssert($snapshot['pay_time'] > 0, 'Paid timestamp should be parsed');
 });
@@ -594,10 +596,11 @@ $testsRun = testCase('callback verification accepts signed late payment payloads
     testAssertSame('LOCAL-3', $snapshot['out_trade_no'], 'Callback snapshot should contain local order number');
     testAssertSame('YFT-3', $snapshot['trade_no'], 'Callback snapshot should contain upstream order number');
     testAssertSame('ALI-3', $snapshot['api_trade_no'], 'Callback snapshot should contain channel order number');
+    testAssertSame('yifut_alipay', $snapshot['pay_plugin'], 'Callback snapshot should normalize the actual upstream payment plugin');
     testAssertSame(false, $snapshot['order_missing'], 'Existing local order should not be marked missing');
 });
 
-$testsRun = testCase('callback verification rejects abnormal status type and amount mismatch', function () {
+$testsRun = testCase('callback verification rejects abnormal status and amount mismatch but accepts signed type drift', function () {
     $GLOBALS['test_db_orders'] = [
         'LOCAL-3A' => [
             'id' => 31,
@@ -637,7 +640,9 @@ $testsRun = testCase('callback verification rejects abnormal status type and amo
     $wrongType['sign'] = testSignPayloadWithKey($wrongType, $GLOBALS['test_platform_private_key']);
     $wrongType['sign_type'] = 'RSA';
     $_POST = $wrongType;
-    testAssertSame(false, yifutCheckSign('notify', 'alipay'), 'Callback for a different payment type must be rejected');
+    $wrongTypeSnapshot = yifutCheckSign('notify', 'alipay');
+    testAssert(is_array($wrongTypeSnapshot), 'Signed callback with a different payment type should still verify');
+    testAssertSame('yifut_wxpay', $wrongTypeSnapshot['pay_plugin'], 'Actual signed payment type should be normalized for persistence');
 });
 
 $testsRun = testCase('process confirmed payment recovers expired unpaid orders and avoids duplicate delivery', function () {
@@ -657,6 +662,8 @@ $testsRun = testCase('process confirmed payment recovers expired unpaid orders a
     $result = $model->processConfirmedPayment('LOCAL-4', [
         'pay_time' => 1710000200,
         'payment' => '支付宝',
+        'pay_name' => '支付宝',
+        'pay_plugin' => 'yifut_alipay',
         'trade_no' => 'YFT-4',
         'api_trade_no' => 'ALI-4',
         'up_no' => 'ALI-4',
@@ -666,6 +673,7 @@ $testsRun = testCase('process confirmed payment recovers expired unpaid orders a
     testAssertSame(1, $model->orders['LOCAL-4']['pay_status'], 'Recovered order should be marked paid');
     testAssertSame(null, $model->orders['LOCAL-4']['delete_time'], 'Recovered order should clear delete_time');
     testAssertSame('YFT-4', $model->orders['LOCAL-4']['trade_no'], 'Recovered order should persist upstream trade number');
+    testAssertSame('yifut_alipay', $model->orders['LOCAL-4']['pay_plugin'], 'Recovered order should persist actual payment plugin');
     testAssertSame([4], $model->couponConfirmed, 'Coupon usage should be confirmed exactly once');
     testAssertSame([4], $model->deliverCalls, 'Recovered unpaid order should trigger delivery exactly once');
 
@@ -685,10 +693,14 @@ $testsRun = testCase('process confirmed payment recovers expired unpaid orders a
     $second = $model->processConfirmedPayment('LOCAL-5', [
         'api_trade_no' => 'ALI-5',
         'up_no' => 'ALI-5',
+        'payment' => '支付宝',
+        'pay_name' => '支付宝',
+        'pay_plugin' => 'yifut_alipay',
     ], ['source' => 'test_repeat']);
 
     testAssert(!empty($second['ok']), 'Already paid order should still accept identifier patching');
     testAssertSame('ALI-5', $model->orders['LOCAL-5']['api_trade_no'], 'Already paid order should patch missing channel trade number');
+    testAssertSame('yifut_alipay', $model->orders['LOCAL-5']['pay_plugin'], 'Already paid order should patch actual payment plugin');
     testAssertCount(0, $model->deliverCalls, 'Already delivered order should not deliver again');
 
     $model->deliverCalls = [];
@@ -749,6 +761,8 @@ $testsRun = testCase('pay controller callback path is idempotent for duplicate s
         'api_trade_no' => 'ALI-CB-2',
         'up_no' => 'ALI-CB-2',
         'payment' => '支付宝',
+        'pay_name' => '支付宝',
+        'pay_plugin' => 'yifut_alipay',
         'pay_time' => 1710000400,
     ];
 
@@ -870,6 +884,7 @@ $testsRun = testCase('manual reconcile and recent paid reconcile use yifut query
     testAssert(!empty($manual['ok']), 'Manual reconcile should fix a remotely paid order');
     testAssertSame(1, $model->orders['LOCAL-6']['pay_status'], 'Manual reconcile should mark the order paid');
     testAssertSame('ALI-6', $model->orders['LOCAL-6']['api_trade_no'], 'Manual reconcile should persist the channel trade number');
+    testAssertSame('yifut_alipay', $model->orders['LOCAL-6']['pay_plugin'], 'Manual reconcile should persist the actual payment plugin');
 
     $recent = $model->reconcileRecentYifutPaidOrders(20, 0);
     testAssert(!empty($recent['ok']), 'Recent paid reconcile should succeed');
